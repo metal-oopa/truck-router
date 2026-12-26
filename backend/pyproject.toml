@@ -1,0 +1,26 @@
+[project]
+name = "weather-aware-truck-router-backend"
+version = "0.1.0"
+description = "Django API for weather-aware truck routing, risk evaluation, and 48-hour corridor weather grids"
+requires-python = ">=3.11"
+dependencies = [
+    "django>=5.1,<6.0",
+    "djangorestframework>=3.15,<4.0",
+    "django-cors-headers>=4.6,<5.0",
+    "requests>=2.32,<3.0",
+    "whitenoise>=6.8,<7.0",
+    "gunicorn>=23.0,<24.0",
+    "tzdata>=2024.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<9.0",
+    "pytest-django>=4.9,<5.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "truckrouter.settings"
+python_files = ["test_*.py"]
+testpaths = ["routing/tests"]
+addopts = "-q"
