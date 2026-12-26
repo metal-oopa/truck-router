@@ -17,6 +17,10 @@ Django 5 + Django REST Framework (Render)
         └── Caching (LocMemCache): geocode 24h, routes 30m, weather 15m
 ```
 
+### UI
+
+<img width="1689" height="1322" alt="image" src="https://github.com/user-attachments/assets/ec101f6a-93cd-4521-b9fb-89dbd563209b" />
+
 ### Why this design
 - **Guaranteed 3 distinct routes:** Queries Valhalla `costing: "truck"` with `alternates: 2`, filters overlapping duplicates via symmetric corridor proximity overlap, and supplements with perpendicular detour waypoints when the routing engine returns fewer than 3 distinct corridors (capped at `<= 2.1×` primary distance).
 - **Exact mileage attribution:** Each checkpoint owns its Voronoi corridor segment (`[mid(prev, curr), mid(curr, next)]`), so `sum(segment_miles) == total_distance_miles` and the risk-colored map polyline matches the mileage breakdown bar exactly.
