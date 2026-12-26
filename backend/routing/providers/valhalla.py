@@ -14,7 +14,8 @@ from .base import UpstreamServiceError, build_http_session
 
 logger = logging.getLogger(__name__)
 
-HIGHWAY_RE = re.compile(r"^(I-\d+[A-Z]?|US-\d+[A-Z]?|[A-Z]{2}-\d+|SR-\d+|Route \d+)$")
+INTERSTATE_RE = re.compile(r"^I[\s-]?(\d+[A-Z]?)$", re.IGNORECASE)
+HIGHWAY_RE = re.compile(r"^(US[\s-]?\d+[A-Z]?|[A-Z]{2}-\d+|SR-\d+|Route \d+)$", re.IGNORECASE)
 
 DETOUR_CANDIDATES: list[tuple[float, float]] = [
     (0.5, 0.22),
@@ -24,24 +25,40 @@ DETOUR_CANDIDATES: list[tuple[float, float]] = [
 ]
 
 
+def _normalize_highway_name(name: str) -> str:
+    m = INTERSTATE_RE.match(name)
+    if m:
+        return f"I-{m.group(1).upper()}"
+    return name
+
+
 def _extract_primary_road(maneuvers: list[dict[str, Any]]) -> str:
-    """Pick the highway/road name covering the longest share of a Valhalla trip."""
+    """Pick the major interstate/highway name covering the longest share of a Valhalla trip."""
     length_by_name: dict[str, float] = defaultdict(float)
-    highway_length_by_name: dict[str, float] = defaultdict(float)
+    interstate_by_name: dict[str, float] = defaultdict(float)
+    highway_by_name: dict[str, float] = defaultdict(float)
+
     for m in maneuvers:
         length = float(m.get("length", 0.0) or 0.0)
         names = m.get("street_names") or []
         if not names or length <= 0:
             continue
-        name = str(names[0]).strip()
-        if not name:
-            continue
-        length_by_name[name] += length
-        if HIGHWAY_RE.match(name) or "I-" in name or name.startswith("US "):
-            highway_length_by_name[name] += length
+        for raw_name in names:
+            name = str(raw_name).strip()
+            if not name:
+                continue
+            if INTERSTATE_RE.match(name):
+                interstate_by_name[_normalize_highway_name(name)] += length
+            elif HIGHWAY_RE.match(name):
+                highway_by_name[name] += length
+        first = str(names[0]).strip()
+        if first:
+            length_by_name[first] += length
 
-    if highway_length_by_name:
-        return max(highway_length_by_name.items(), key=lambda item: item[1])[0]
+    if interstate_by_name:
+        return max(interstate_by_name.items(), key=lambda item: item[1])[0]
+    if highway_by_name:
+        return max(highway_by_name.items(), key=lambda item: item[1])[0]
     if length_by_name:
         return max(length_by_name.items(), key=lambda item: item[1])[0]
     return ""
@@ -220,6 +237,9 @@ class ValhallaRoutingProvider:
                             fallback_used = True
                 except UpstreamServiceError as exc:
                     logger.warning("Detour candidate (%s, %s) failed: %s", frac, lateral, exc.message)
+                    # Public Valhalla caps total path distance (~1,500 km); don't repeat doomed calls
+                    if "max distance limit" in exc.message.lower():
+                        break
                     continue
 
         # Ensure contiguous route IDs & labels

@@ -10,7 +10,7 @@ from routing.domain.geometry import compute_route_overlap, offset_waypoint
 from routing.domain.models import LatLon, RawRoute
 
 from .base import UpstreamServiceError, build_http_session
-from .valhalla import DETOUR_CANDIDATES
+from .valhalla import DETOUR_CANDIDATES, INTERSTATE_RE, _normalize_highway_name
 
 logger = logging.getLogger(__name__)
 
@@ -18,18 +18,26 @@ METERS_PER_MILE = 1609.344
 
 
 def _extract_osrm_road(legs: list[dict[str, Any]]) -> str:
+    interstate_by_name: dict[str, float] = defaultdict(float)
     dist_by_name: dict[str, float] = defaultdict(float)
     for leg in legs:
         for step in leg.get("steps") or []:
             d = float(step.get("distance", 0.0) or 0.0)
-            ref = (step.get("ref") or "").split(";")[0].strip()
+            if d <= 0:
+                continue
+            raw_refs = [r.strip() for r in (step.get("ref") or "").split(";") if r.strip()]
             name = (step.get("name") or "").strip()
-            label = ref or name
-            if label and d > 0:
+            for r in raw_refs:
+                if INTERSTATE_RE.match(r):
+                    interstate_by_name[_normalize_highway_name(r)] += d
+            label = raw_refs[0] if raw_refs else name
+            if label:
                 dist_by_name[label] += d
-    if not dist_by_name:
-        return ""
-    return max(dist_by_name.items(), key=lambda item: item[1])[0]
+    if interstate_by_name:
+        return max(interstate_by_name.items(), key=lambda item: item[1])[0]
+    if dist_by_name:
+        return max(dist_by_name.items(), key=lambda item: item[1])[0]
+    return ""
 
 
 class OsrmRoutingProvider:

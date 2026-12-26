@@ -11,6 +11,7 @@ from django.core.cache import cache
 
 from routing.domain.geometry import (
     build_risk_segments,
+    compute_route_overlap,
     downsample_coords,
     sample_checkpoints,
 )
@@ -200,7 +201,34 @@ def _fetch_routes_with_fallback(
 
     try:
         raw_routes, fallback_used = routing_provider.get_routes(origin, destination, target_count=3)
-        result = (raw_routes, fallback_used, routing_provider.name)
+        active_name = routing_provider.name
+        # Supplement with fallback provider if primary hit distance limits / returned < 3 routes
+        if len(raw_routes) < 3 and fallback_provider is not None:
+            try:
+                extra_routes, _ = fallback_provider.get_routes(
+                    origin, destination, target_count=3
+                )
+                for cand in extra_routes:
+                    if len(raw_routes) >= 3:
+                        break
+                    if cand.distance_miles > raw_routes[0].distance_miles * 2.1:
+                        continue
+                    is_distinct = all(
+                        compute_route_overlap(cand.coordinates, ex.coordinates) < 0.80
+                        for ex in raw_routes
+                    )
+                    if is_distinct:
+                        cand.source = "waypoint_detour"
+                        raw_routes.append(cand)
+                        fallback_used = True
+                # Re-number cleanly after merging supplemental routes
+                for i, r in enumerate(raw_routes, start=1):
+                    r.id = f"route-{i}"
+                    r.label = f"Route {i}" + (f" · {r.via_summary}" if r.via_summary else "")
+            except UpstreamServiceError as exc:
+                logger.warning("Supplemental routing fallback failed: %s", exc.message)
+
+        result = (raw_routes, fallback_used, active_name)
         cache.set(route_key, result, settings.CACHE_ROUTE_TTL)
         return result
     except UpstreamServiceError as exc:

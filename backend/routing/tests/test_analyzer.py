@@ -158,3 +158,67 @@ def test_open_meteo_sample_at_eta_interpolates_wind_and_uses_enclosing_precip_bu
     assert sample.wind_dir_deg == 0.0  # Circular interpolation across 360°!
     assert sample.rain_in_hr == 0.40  # Enclosing (08:00, 09:00] bucket
     assert sample.temp_f == 32.0
+
+
+def test_analyze_trip_supplements_when_primary_returns_fewer_than_three():
+    cache.clear()
+    primary = FakeRoutingProvider(
+        [
+            RawRoute(
+                id="route-1",
+                label="Route 1 · I-80",
+                source="native_primary",
+                coordinates=[(41.8, -87.6), (41.2, -95.9), (39.7, -104.9)],
+                distance_miles=1000.0,
+                duration_seconds=56000.0,
+                via_summary="I-80",
+            ),
+            RawRoute(
+                id="route-2",
+                label="Route 2 · I-90",
+                source="native_alternative",
+                coordinates=[(41.8, -87.6), (43.5, -96.7), (39.7, -104.9)],
+                distance_miles=1090.0,
+                duration_seconds=61000.0,
+                via_summary="I-90",
+            ),
+        ]
+    )
+    fallback = FakeRoutingProvider(
+        [
+            # Duplicate of route-1 -> should be ignored
+            RawRoute(
+                id="route-1",
+                label="Route 1 · I-80",
+                source="native_primary",
+                coordinates=[(41.8, -87.6), (41.2, -95.9), (39.7, -104.9)],
+                distance_miles=1002.0,
+                duration_seconds=57000.0,
+                via_summary="I-80",
+            ),
+            # Distinct southern corridor -> should be appended as route-3!
+            RawRoute(
+                id="route-2",
+                label="Route 2 · I-70",
+                source="waypoint_detour",
+                coordinates=[(41.8, -87.6), (39.1, -94.6), (39.7, -104.9)],
+                distance_miles=1080.0,
+                duration_seconds=60000.0,
+                via_summary="I-70",
+            ),
+        ]
+    )
+    wp = FakeWeatherProvider(wind_by_lat_fn=lambda _: 12.0)
+    result = analyze_trip(
+        origin=LatLon(41.8, -87.6),
+        destination=LatLon(39.7, -104.9),
+        departure_time=datetime(2026, 12, 27, 8, 0, tzinfo=timezone.utc),
+        load_weight_lbs=35_000,
+        spacing_miles=50,
+        routing_provider=primary,
+        weather_provider=wp,
+        fallback_routing_provider=fallback,
+    )
+    assert len(result["routes"]) == 3
+    assert result["request_meta"]["fallback_routes_used"] is True
+    assert {r["via_summary"] for r in result["routes"]} == {"I-80", "I-90", "I-70"}
